@@ -4,11 +4,11 @@ Single `noted_corpus` collection. `search` runs over the whole corpus by
 default; optional `tags` narrow via Chroma `where` filters. A minimum
 rerank score guards against hallucinating on empty-signal queries.
 
-Embeddings + reranking are forwarded over HTTP to a llama-server router
-(default `http://llama-vision:8500`) hosting bge-m3 (CLS pool) and
-bge-reranker-v2-m3 (RANK pool). The previous in-process llama-cpp-python
-path is gone — the router is shared with agent_server so the bge models
-are loaded once GPU-side instead of once per service.
+Embeddings are forwarded over HTTP to a llama-server router (default
+`http://llama-vision:8500`) hosting bge-m3 (CLS pool), reranking to
+embeddings-server (bge-reranker-v2-m3; config.RERANK_URL). The previous
+in-process llama-cpp-python path is gone — both servers are shared, so
+the bge models are loaded once GPU-side instead of once per service.
 """
 
 from __future__ import annotations
@@ -131,6 +131,9 @@ class RagService:
         # TCP connection warm across requests so a chat turn's two embed
         # calls + rerank batch don't pay handshake cost three times.
         self._http: Optional[httpx.Client] = None
+        # embeddings-server (rerank) and the reranker's tokenizer (windowing), both lazy
+        self._rerank_http: Optional[httpx.Client] = None
+        self._rerank_tok = None
 
     # ── Lazy accessors ─────────────────────────────────────────────
 
@@ -148,6 +151,48 @@ class RagService:
                 limits=httpx.Limits(max_keepalive_connections=4, max_connections=8),
             )
         return self._http
+
+    def _get_rerank_http(self) -> httpx.Client:
+        if self._rerank_http is None:
+            self._rerank_http = httpx.Client(
+                base_url=config.RERANK_URL,
+                timeout=httpx.Timeout(60.0, connect=5.0),
+                limits=httpx.Limits(max_keepalive_connections=4, max_connections=8),
+            )
+        return self._rerank_http
+
+    def _get_rerank_tok(self):
+        if self._rerank_tok is None:
+            from tokenizers import Tokenizer
+            self._rerank_tok = Tokenizer.from_file(config.RERANK_TOKENIZER)
+        return self._rerank_tok
+
+    def _rerank_windows(self, query: str, documents: list[str]) -> tuple[list[str], list[int]]:
+        """Split each document that would not fit beside the query in RERANK_MAX_TOKENS into windows of the
+        room left, overlapping by half (so any passage up to half a window lies whole in one). Returns the
+        texts to score and, for each, the index of the document it came from."""
+        tok = self._get_rerank_tok()
+        # pair layout: <s> query </s></s> document </s>; minus 4 more because a window cut out of a document can
+        # tokenize a token or two longer on its own (its first word split differently)
+        room = config.RERANK_MAX_TOKENS - len(tok.encode(query, add_special_tokens=False).ids) - 4 - 4
+        texts: list[str] = []
+        owner: list[int] = []
+        for d, doc in enumerate(documents):
+            offsets = tok.encode(doc, add_special_tokens=False).offsets if room >= 64 else []
+            if len(offsets) <= room or room < 64:   # fits; or a query so long no window would help
+                texts.append(doc)
+                owner.append(d)
+                continue
+            step = room // 2
+            start = 0
+            while True:
+                end = min(start + room, len(offsets))
+                texts.append(doc[offsets[start][0]:offsets[end - 1][1]])
+                owner.append(d)
+                if end == len(offsets):
+                    break
+                start += step
+        return texts, owner
 
     # ── Public API ────────────────────────────────────────────────
 
@@ -222,29 +267,35 @@ class RagService:
     def _rerank(self, query: str, documents: list[str], model: Optional[str] = None) -> list[float]:
         """Return one 0-1 relevance score per document, in input order.
 
-        Forwards to llama-server's `/v1/rerank`. The `model` param lets
-        callers override the configured default (Phase 12: per-request
-        model selection); defaults to `config.RERANK_MODEL_NAME`.
+        Forwards to embeddings-server's `/v1/rerank` (config.RERANK_URL),
+        a long document as windows whose best score is the document's
+        (_rerank_windows). `model` is passed along for the contract;
+        embeddings-server serves bge-reranker-v2-m3 whatever it says.
         Server returns raw logits; client-side sigmoid keeps
         RERANK_MIN_SCORE thresholds calibrated.
         """
         if not documents:
             return []
-        http = self._get_http()
-        resp = http.post(
+        texts, owner = self._rerank_windows(query, documents)
+        resp = self._get_rerank_http().post(
             "/v1/rerank",
             json={
                 "model": model or config.RERANK_MODEL_NAME,
                 "query": query,
-                "documents": list(documents),
+                "documents": texts,
             },
         )
         resp.raise_for_status()
-        body = resp.json()
-        # Defensive sort by `index` — server returns input-order today
-        # but the API contract puts the index field there for a reason.
-        results = sorted(body.get("results", []), key=lambda r: int(r.get("index", 0)))
-        return [_sigmoid(float(r["relevance_score"])) for r in results]
+        # results come sorted by score: map each back through its index
+        best: list[Optional[float]] = [None] * len(documents)
+        for r in resp.json().get("results", []):
+            d = owner[int(r["index"])]
+            s = float(r["relevance_score"])
+            if best[d] is None or s > best[d]:
+                best[d] = s
+        if any(s is None for s in best):
+            raise RuntimeError(f"rerank returned no score for {best.count(None)} of {len(documents)} documents")
+        return [_sigmoid(s) for s in best]
 
     def list_collections(self) -> list[dict]:
         client = self._get_client()

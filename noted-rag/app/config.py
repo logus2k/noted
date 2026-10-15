@@ -36,6 +36,15 @@ LLAMA_SERVER_URL: str = os.environ.get("LLAMA_SERVER_URL", "http://llama-vision:
 EMBED_MODEL_NAME: str = os.environ.get("EMBED_MODEL_NAME", "bge-m3")
 RERANK_MODEL_NAME: str = os.environ.get("RERANK_MODEL_NAME", "bge-reranker")
 
+# Rerank goes to embeddings-server (bge-reranker-v2-m3, same raw-logit /v1/rerank contract): the reranker left
+# llama-vision's preset on 2026-07-15. That server cuts each query+document pair at RERANK_MAX_TOKENS (its
+# RERANK_MAX_LENGTH, 512) where llama-vision took 8192, so a longer document is scored as overlapping windows of
+# that size (best window wins), counted with the reranker's own tokenizer. Measured on 26 real long chunks queried
+# with a sentence from their end: cut at 512, 7 fell under RERANK_MIN_SCORE; windowed, none did.
+RERANK_URL: str = os.environ.get("RERANK_URL", "http://embeddings-server:8600")
+RERANK_MAX_TOKENS: int = int(os.environ.get("RERANK_MAX_TOKENS", "512"))
+RERANK_TOKENIZER: str = os.environ.get("RERANK_TOKENIZER", "/models/bge-reranker-v2-m3/tokenizer.json")
+
 DENSE_TOP_K: int = int(os.environ.get("DENSE_TOP_K", "20"))
 FINAL_TOP_K: int = int(os.environ.get("FINAL_TOP_K", "5"))
 

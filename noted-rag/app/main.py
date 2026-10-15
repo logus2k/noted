@@ -76,10 +76,18 @@ async def lifespan(app: FastAPI):
 
 def _probe_upstream_models() -> list[str]:
     """List model ids reported by the llama-server router and assert
-    that both EMBED_MODEL_NAME and RERANK_MODEL_NAME are present and in
-    `loaded` state. Returns the discovered ids for logging."""
+    that EMBED_MODEL_NAME is present and in `loaded` state; check that
+    embeddings-server (rerank) answers and the reranker's tokenizer
+    loads. Returns what was found, for logging."""
     import httpx
-    expected = {config.EMBED_MODEL_NAME, config.RERANK_MODEL_NAME}
+    with httpx.Client(base_url=config.RERANK_URL, timeout=10.0) as c:
+        r = c.get("/health")
+        r.raise_for_status()
+        rr = r.json()
+    if rr.get("status") != "ok":
+        raise RuntimeError(f"embeddings-server at {config.RERANK_URL} is not ok: {rr}")
+    rag._get_rerank_tok()
+    expected = {config.EMBED_MODEL_NAME}
     with httpx.Client(base_url=config.LLAMA_SERVER_URL, timeout=10.0) as c:
         r = c.get("/v1/models")
         r.raise_for_status()
@@ -101,7 +109,7 @@ def _probe_upstream_models() -> list[str]:
             f"llama-server has model(s) {not_loaded} in non-loaded state: "
             f"{ {m: seen.get(m) for m in not_loaded} }"
         )
-    return [f"{m}={seen[m]}" for m in sorted(expected)]
+    return [f"{m}={seen[m]}" for m in sorted(expected)] + [f"rerank={config.RERANK_URL} ({rr.get('rerank_model')})"]
 
 
 app = FastAPI(title="noted-rag", version="0.1.0", lifespan=lifespan)
@@ -235,7 +243,7 @@ class CacheDropRequest(BaseModel):
 
 @app.get("/health")
 async def health() -> dict:
-    return {"status": "ok", "llama_server_url": config.LLAMA_SERVER_URL}
+    return {"status": "ok", "llama_server_url": config.LLAMA_SERVER_URL, "rerank_url": config.RERANK_URL}
 
 
 @app.post("/search", response_model=SearchResponse)
