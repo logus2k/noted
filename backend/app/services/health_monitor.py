@@ -93,6 +93,14 @@ async def _probe_bge_m3(client: httpx.AsyncClient) -> tuple[str, Optional[str], 
     import time
     t0 = time.perf_counter()
     try:
+        # Unloaded on purpose (Cortex's GPU ledger frees the card for a render; the router's /models says so): an embed
+        # call would reload it onto the card just freed, so report it as such and do not touch it. A zombie child is
+        # 'loaded' and dead, and still gets the real call below.
+        m = await client.get(f'{LLAMA_VISION_URL}/models', timeout=PROBE_TIMEOUT_SECONDS)
+        if m.status_code == 200:
+            for row in (m.json().get('data') or []):
+                if row.get('id') == 'bge-m3' and (row.get('status') or {}).get('value') == 'unloaded':
+                    return 'ok', 'unloaded by request (not probed: an embed would reload it)', int((time.perf_counter() - t0) * 1000)
         r = await client.post(
             f'{LLAMA_VISION_URL}/v1/embeddings',
             json={'input': 'probe', 'model': 'bge-m3'},
