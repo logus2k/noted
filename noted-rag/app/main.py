@@ -41,8 +41,8 @@ _jobs: dict[str, dict] = {}
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("noted-rag starting; CHROMA_DIR=%s DOC_ROOT=%s LLAMA_SERVER_URL=%s",
-                config.CHROMA_DIR, config.DOC_ROOT, config.LLAMA_SERVER_URL)
+    logger.info("noted-rag starting; CHROMA_DIR=%s DOC_ROOT=%s EMBED_URL=%s",
+                config.CHROMA_DIR, config.DOC_ROOT, config.EMBED_URL)
     config.ensure_dirs()
 
     # Probe the llama-server router for our two models. The router has
@@ -75,10 +75,9 @@ async def lifespan(app: FastAPI):
 
 
 def _probe_upstream_models() -> list[str]:
-    """List model ids reported by the llama-server router and assert
-    that EMBED_MODEL_NAME is present and in `loaded` state; check that
-    embeddings-server (rerank) answers and the reranker's tokenizer
-    loads. Returns what was found, for logging."""
+    """Check that embeddings-server answers for both jobs - the embedder (config.EMBED_URL: bge-m3 enabled) and
+    the reranker (config.RERANK_URL) - and that the reranker's tokenizer loads. Returns what was found, for
+    logging."""
     import httpx
     with httpx.Client(base_url=config.RERANK_URL, timeout=10.0) as c:
         r = c.get("/health")
@@ -87,29 +86,14 @@ def _probe_upstream_models() -> list[str]:
     if rr.get("status") != "ok":
         raise RuntimeError(f"embeddings-server at {config.RERANK_URL} is not ok: {rr}")
     rag._get_rerank_tok()
-    expected = {config.EMBED_MODEL_NAME}
-    with httpx.Client(base_url=config.LLAMA_SERVER_URL, timeout=10.0) as c:
-        r = c.get("/v1/models")
+    with httpx.Client(base_url=config.EMBED_URL, timeout=10.0) as c:
+        r = c.get("/health")
         r.raise_for_status()
-        body = r.json()
-    seen: dict[str, str] = {}
-    for entry in body.get("data", []):
-        mid = entry.get("id") or ""
-        status = ((entry.get("status") or {}).get("value")) or "unknown"
-        seen[mid] = status
-    missing = [m for m in expected if m not in seen]
-    if missing:
-        raise RuntimeError(
-            f"llama-server is missing required model(s) {missing}; "
-            f"got {sorted(seen.keys())}"
-        )
-    not_loaded = [m for m in expected if seen.get(m) != "loaded"]
-    if not_loaded:
-        raise RuntimeError(
-            f"llama-server has model(s) {not_loaded} in non-loaded state: "
-            f"{ {m: seen.get(m) for m in not_loaded} }"
-        )
-    return [f"{m}={seen[m]}" for m in sorted(expected)] + [f"rerank={config.RERANK_URL} ({rr.get('rerank_model')})"]
+        em = r.json()
+    if em.get("status") != "ok" or not em.get("embed_enabled"):
+        raise RuntimeError(f"embeddings-server at {config.EMBED_URL} does not serve the embedder: {em}")
+    return [f"embed={config.EMBED_URL} ({em.get('embed_model')})",
+            f"rerank={config.RERANK_URL} ({rr.get('rerank_model')})"]
 
 
 app = FastAPI(title="noted-rag", version="0.1.0", lifespan=lifespan)
@@ -243,7 +227,7 @@ class CacheDropRequest(BaseModel):
 
 @app.get("/health")
 async def health() -> dict:
-    return {"status": "ok", "llama_server_url": config.LLAMA_SERVER_URL, "rerank_url": config.RERANK_URL}
+    return {"status": "ok", "embed_url": config.EMBED_URL, "rerank_url": config.RERANK_URL}
 
 
 @app.post("/search", response_model=SearchResponse)

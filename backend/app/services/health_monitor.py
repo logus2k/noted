@@ -52,6 +52,7 @@ def _now_iso() -> str:
 NOTED_GRAPH_URL = os.environ.get('NOTED_GRAPH_URL', 'http://noted-graph:5523')
 NOTED_RAG_URL = os.environ.get('NOTED_RAG_URL', 'http://noted-rag:8200')
 LLAMA_VISION_URL = os.environ.get('LLAMA_VISION_URL', 'http://llama-vision:8500')
+EMBEDDINGS_URL = os.environ.get('EMBEDDINGS_URL', 'http://embeddings-server:8600')
 AGENT_SERVER_URL = os.environ.get('AGENT_SERVER_URL', 'http://agent_server:7701')
 
 
@@ -87,33 +88,20 @@ async def _probe_llama_vision_proxy(client: httpx.AsyncClient) -> tuple[str, Opt
 
 
 async def _probe_bge_m3(client: httpx.AsyncClient) -> tuple[str, Optional[str], Optional[int]]:
-    """Real embed call against bge-m3. The most important probe — the
-    proxy returning /health=ok while bge-m3's child process is a zombie
-    is the EXACT failure mode that took down ml's import for 2 days."""
+    """The embedder: bge-m3 on embeddings-server since 2026-12-27 (the GGUF copy left llama-vision). Its /health
+    says whether the embedder is enabled; the model runs inside that process (no child to become a zombie, the
+    failure the old real-embed probe was for), and a real embed every cycle would keep its idle GPU memory held."""
     import time
     t0 = time.perf_counter()
     try:
-        # Unloaded on purpose (Cortex's GPU ledger frees the card for a render; the router's /models says so): an embed
-        # call would reload it onto the card just freed, so report it as such and do not touch it. A zombie child is
-        # 'loaded' and dead, and still gets the real call below.
-        m = await client.get(f'{LLAMA_VISION_URL}/models', timeout=PROBE_TIMEOUT_SECONDS)
-        if m.status_code == 200:
-            for row in (m.json().get('data') or []):
-                if row.get('id') == 'bge-m3' and (row.get('status') or {}).get('value') == 'unloaded':
-                    return 'ok', 'unloaded by request (not probed: an embed would reload it)', int((time.perf_counter() - t0) * 1000)
-        r = await client.post(
-            f'{LLAMA_VISION_URL}/v1/embeddings',
-            json={'input': 'probe', 'model': 'bge-m3'},
-            timeout=PROBE_TIMEOUT_SECONDS,
-        )
+        r = await client.get(f'{EMBEDDINGS_URL}/health', timeout=PROBE_TIMEOUT_SECONDS)
         latency_ms = int((time.perf_counter() - t0) * 1000)
         if r.status_code != 200:
             return 'fail', f'HTTP {r.status_code}: {r.text[:120]}', latency_ms
         body = r.json()
-        data = body.get('data') or []
-        if data and data[0].get('embedding') and len(data[0]['embedding']) > 0:
+        if body.get('status') == 'ok' and body.get('embed_enabled'):
             return 'ok', None, latency_ms
-        return 'fail', f'malformed embedding response: {str(body)[:120]}', latency_ms
+        return 'fail', f'embedder not served: {str(body)[:120]}', latency_ms
     except httpx.RequestError as e:
         latency_ms = int((time.perf_counter() - t0) * 1000)
         return 'fail', f'{type(e).__name__}: {e}'[:160], latency_ms
@@ -134,25 +122,20 @@ async def _probe_graph_db(client: httpx.AsyncClient) -> tuple[str, Optional[str]
 
 
 async def _probe_bge_reranker(client: httpx.AsyncClient) -> tuple[str, Optional[str], Optional[int]]:
-    """Real rerank call against bge-reranker. Same model-zombie scenario
-    that took down bge-m3 could happen here; the proxy /health doesn't
-    catch a child-process death."""
+    """The reranker: bge-reranker-v2-m3 on embeddings-server (it left llama-vision on 2026-07-15, and this probe kept
+    asking llama-vision, which answered 400 'model not found'). Its /health names the reranker it serves; the model is
+    read onto the card only when asked for, so a real rerank every cycle would keep it there for nothing."""
     import time
     t0 = time.perf_counter()
     try:
-        r = await client.post(
-            f'{LLAMA_VISION_URL}/v1/rerank',
-            json={'model': 'bge-reranker', 'query': 'probe', 'documents': ['a']},
-            timeout=PROBE_TIMEOUT_SECONDS,
-        )
+        r = await client.get(f'{EMBEDDINGS_URL}/health', timeout=PROBE_TIMEOUT_SECONDS)
         latency_ms = int((time.perf_counter() - t0) * 1000)
         if r.status_code != 200:
             return 'fail', f'HTTP {r.status_code}: {r.text[:120]}', latency_ms
         body = r.json()
-        results = body.get('results') or []
-        if results and 'relevance_score' in results[0]:
+        if body.get('status') == 'ok' and body.get('rerank_model'):
             return 'ok', None, latency_ms
-        return 'fail', f'malformed rerank response: {str(body)[:120]}', latency_ms
+        return 'fail', f'reranker not served: {str(body)[:120]}', latency_ms
     except httpx.RequestError as e:
         latency_ms = int((time.perf_counter() - t0) * 1000)
         return 'fail', f'{type(e).__name__}: {e}'[:160], latency_ms

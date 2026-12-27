@@ -449,7 +449,7 @@ services:
     environment:
       - CHROMA_DIR=/data/vectordb
       - DOC_ROOT=/docs
-      - LLAMA_SERVER_URL=http://llama-vision:8500
+      - EMBED_URL=http://embeddings-server:8600
       - RERANK_URL=http://embeddings-server:8600
     volumes:
       - ../data/models/bge-reranker-v2-m3:/models/bge-reranker-v2-m3:ro

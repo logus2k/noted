@@ -146,7 +146,7 @@ class RagService:
     def _get_http(self) -> httpx.Client:
         if self._http is None:
             self._http = httpx.Client(
-                base_url=config.LLAMA_SERVER_URL,
+                base_url=config.EMBED_URL,
                 timeout=httpx.Timeout(60.0, connect=5.0),
                 limits=httpx.Limits(max_keepalive_connections=4, max_connections=8),
             )
@@ -199,11 +199,10 @@ class RagService:
     def embed(self, texts: list[str], model: Optional[str] = None) -> list[list[float]]:
         """Return L2-normalized dense embeddings for a list of strings.
 
-        Forwards to llama-server's `/v1/embeddings`. The `model` param
-        lets callers override the configured default (Phase 12: per-
-        request model selection from noted's model_manager). Defaults
-        to `config.EMBED_MODEL_NAME` if unspecified — backward-
-        compatible with existing callers.
+        Forwards to embeddings-server's `/embed` (config.EMBED_URL), which
+        serves one model for this: `config.EMBED_MODEL_NAME`. A caller
+        naming another `model` is refused here, never answered with that
+        model's vectors under a different name.
 
         Batched in a single POST; CLS-pooled server-side; client-side
         L2-normalize for cosine compatibility with stored vectors.
@@ -215,22 +214,16 @@ class RagService:
         http = self._get_http()
         t_client = time.perf_counter()
 
-        resp = http.post(
-            "/v1/embeddings",
-            json={"model": model or config.EMBED_MODEL_NAME, "input": list(texts)},
-        )
+        if model and model != config.EMBED_MODEL_NAME:
+            raise ValueError(f"embed model {model!r} is not served: only {config.EMBED_MODEL_NAME!r}")
+        resp = http.post("/embed", json={"texts": list(texts), "dense": True, "sparse": False})
         resp.raise_for_status()
         body = resp.json()
         t_http = time.perf_counter()
 
-        # Server returns entries possibly in input order with an `index`
-        # field. Sort by index defensively, then normalize.
-        entries = sorted(body.get("data", []), key=lambda e: int(e.get("index", 0)))
+        # One vector a text, in input order; normalize.
         out: list[list[float]] = []
-        for entry in entries:
-            v = entry["embedding"]
-            if v and isinstance(v[0], (list, tuple)):
-                v = v[0]
+        for v in body.get("vectors") or []:
             norm_sq = 0.0
             for x in v:
                 norm_sq += x * x

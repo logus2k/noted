@@ -2,7 +2,7 @@
   "language": "javascript",
   "version": "22",
   "display_name": "Node.js 22",
-  "executable": "/root/.local/share/fnm/node-versions/v22.23.4/installation/bin/node",
+  "executable": "/root/.local/share/fnm/node-versions/v22.24.0/installation/bin/node",
   "env_create_cmd": ["mkdir", "-p", "{env_path}"],
   "env_post_create_cmds": [
     ["cp", "-n", "/app/data/templates/javascript/package.json", "{env_path}/package.json"],

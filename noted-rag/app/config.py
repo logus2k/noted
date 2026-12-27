@@ -29,10 +29,10 @@ UPLOAD_DIR: Path = Path(os.environ.get(
     str(DOC_ROOT / "data/documents/rag_sources"),
 ))
 
-# Embed + rerank are forwarded to a llama-server router (typically
-# `llama-vision` in the agent_server compose, reachable on noted-network).
-# Model names match the router's preset INI section names.
-LLAMA_SERVER_URL: str = os.environ.get("LLAMA_SERVER_URL", "http://llama-vision:8500")
+# Embed goes to embeddings-server (bge-m3 dense, CLS pooled, its /embed route) since 2026-12-27: the Q8 GGUF copy of
+# bge-m3 left llama-vision's preset that day (the same model was on the card twice). EMBED_MODEL_NAME is the only
+# model a caller may name.
+EMBED_URL: str = os.environ.get("EMBED_URL", "http://embeddings-server:8600")
 EMBED_MODEL_NAME: str = os.environ.get("EMBED_MODEL_NAME", "bge-m3")
 RERANK_MODEL_NAME: str = os.environ.get("RERANK_MODEL_NAME", "bge-reranker")
 
