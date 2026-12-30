@@ -76,8 +76,7 @@ async def lifespan(app: FastAPI):
 
 def _probe_upstream_models() -> list[str]:
     """Check that embeddings-server answers for both jobs - the embedder (config.EMBED_URL: bge-m3 enabled) and
-    the reranker (config.RERANK_URL) - and that the reranker's tokenizer loads. Returns what was found, for
-    logging."""
+    the reranker (config.RERANK_URL). Returns what was found, for logging."""
     import httpx
     with httpx.Client(base_url=config.RERANK_URL, timeout=10.0) as c:
         r = c.get("/health")
@@ -85,7 +84,6 @@ def _probe_upstream_models() -> list[str]:
         rr = r.json()
     if rr.get("status") != "ok":
         raise RuntimeError(f"embeddings-server at {config.RERANK_URL} is not ok: {rr}")
-    rag._get_rerank_tok()
     with httpx.Client(base_url=config.EMBED_URL, timeout=10.0) as c:
         r = c.get("/health")
         r.raise_for_status()
@@ -93,7 +91,7 @@ def _probe_upstream_models() -> list[str]:
     if em.get("status") != "ok" or not em.get("embed_enabled"):
         raise RuntimeError(f"embeddings-server at {config.EMBED_URL} does not serve the embedder: {em}")
     return [f"embed={config.EMBED_URL} ({em.get('embed_model')})",
-            f"rerank={config.RERANK_URL} ({rr.get('rerank_model')})"]
+            f"rerank={config.RERANK_URL} ({config.RERANK_MODEL_NAME})"]
 
 
 app = FastAPI(title="noted-rag", version="0.1.0", lifespan=lifespan)
@@ -135,9 +133,9 @@ class SearchRequest(BaseModel):
     rerank_model: str | None = Field(default=None, description="Phase 12: override rerank model id. Defaults to noted-rag's configured RERANK_MODEL_NAME.")
     rerank_min_score: float | None = Field(
         default=None,
-        description="Override the global RERANK_MIN_SCORE floor for this request. "
-                    "Conversational queries rerank far lower than keyword queries, "
-                    "so callers like cv-backend pass a lower floor to avoid 0 results.",
+        description="Override the global RERANK_MIN_SCORE floor for this request, on the reranker's raw "
+                    "scale (config.RERANK_MIN_SCORE says what the numbers mean); a very low value "
+                    "such as -100 keeps every result.",
     )
 
 

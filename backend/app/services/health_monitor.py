@@ -122,7 +122,8 @@ async def _probe_graph_db(client: httpx.AsyncClient) -> tuple[str, Optional[str]
 
 
 async def _probe_bge_reranker(client: httpx.AsyncClient) -> tuple[str, Optional[str], Optional[int]]:
-    """The reranker: bge-reranker-v2-m3 on embeddings-server (it left llama-vision on 2026-07-15, and this probe kept
+    """The reranker on embeddings-server (noted-rag names Nemotron-3.5-Rerank-1B there since 2026-12-29; the reranker
+    left llama-vision on 2026-07-15, and this probe kept
     asking llama-vision, which answered 400 'model not found'). Its /health names the reranker it serves; the model is
     read onto the card only when asked for, so a real rerank every cycle would keep it there for nothing."""
     import time
@@ -133,7 +134,7 @@ async def _probe_bge_reranker(client: httpx.AsyncClient) -> tuple[str, Optional[
         if r.status_code != 200:
             return 'fail', f'HTTP {r.status_code}: {r.text[:120]}', latency_ms
         body = r.json()
-        if body.get('status') == 'ok' and body.get('rerank_model'):
+        if body.get('status') == 'ok' and (body.get('rerank2_model') or body.get('rerank_model')):
             return 'ok', None, latency_ms
         return 'fail', f'reranker not served: {str(body)[:120]}', latency_ms
     except httpx.RequestError as e:

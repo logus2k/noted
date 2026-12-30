@@ -34,24 +34,23 @@ UPLOAD_DIR: Path = Path(os.environ.get(
 # model a caller may name.
 EMBED_URL: str = os.environ.get("EMBED_URL", "http://embeddings-server:8600")
 EMBED_MODEL_NAME: str = os.environ.get("EMBED_MODEL_NAME", "bge-m3")
-RERANK_MODEL_NAME: str = os.environ.get("RERANK_MODEL_NAME", "bge-reranker")
-
-# Rerank goes to embeddings-server (bge-reranker-v2-m3, same raw-logit /v1/rerank contract): the reranker left
-# llama-vision's preset on 2026-07-15. That server cuts each query+document pair at RERANK_MAX_TOKENS (its
-# RERANK_MAX_LENGTH, 512) where llama-vision took 8192, so a longer document is scored as overlapping windows of
-# that size (best window wins), counted with the reranker's own tokenizer. Measured on 26 real long chunks queried
-# with a sentence from their end: cut at 512, 7 fell under RERANK_MIN_SCORE; windowed, none did.
+# The reranker: embeddings-server's Nemotron-3.5-Rerank-1B, named in every request (that server gives another
+# model to any other name). It reads 8,192 tokens a pair, so documents are scored whole.
+RERANK_MODEL_NAME: str = os.environ.get("RERANK_MODEL_NAME", "Nemotron-3.5-Rerank-1B-BF16")
 RERANK_URL: str = os.environ.get("RERANK_URL", "http://embeddings-server:8600")
-RERANK_MAX_TOKENS: int = int(os.environ.get("RERANK_MAX_TOKENS", "512"))
-RERANK_TOKENIZER: str = os.environ.get("RERANK_TOKENIZER", "/models/bge-reranker-v2-m3/tokenizer.json")
 
 DENSE_TOP_K: int = int(os.environ.get("DENSE_TOP_K", "20"))
 FINAL_TOP_K: int = int(os.environ.get("FINAL_TOP_K", "5"))
 
-# Cross-encoder reranker scores below this are treated as noise. If the top
-# hit for a query is under this, /search returns no chunks - the tool layer
-# then tells the LLM to decline rather than fabricate. Tune if recall suffers.
-RERANK_MIN_SCORE: float = float(os.environ.get("RERANK_MIN_SCORE", "0.15"))
+# The reranker's best score under this is treated as noise: /search then returns no chunks, and the tool layer
+# tells the LLM to decline rather than fabricate. It is on the reranker's RAW scale (about -3.4 strong, -3.8 none).
+# Fitted 2026-12-29 on noted's own candidates for 55 questions a collection can answer (cv's golden questions,
+# job2cool's section searches with a passage graded useful) and 80 it cannot (20 off-topic questions on 4
+# collections), each through the running /search: at -3.68, 48 of the 55 are kept and 5 of the 80 let through. The floor it replaces (0.15 on
+# bge-reranker's sigmoid) kept 27 and let 3 through. The score moves by up to 0.01 with the batch it is computed
+# in, so the limit is not meaningful to finer than 0.02. -3.66 keeps 40 and lets 3 through; -3.70 keeps 50, 12. What gets through is junk
+# passages (a two-word fragment, a row of numbers), which this reranker scores high against anything.
+RERANK_MIN_SCORE: float = float(os.environ.get("RERANK_MIN_SCORE", "-3.68"))
 
 
 def ensure_dirs() -> None:
