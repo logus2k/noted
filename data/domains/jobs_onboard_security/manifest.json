@@ -3,7 +3,7 @@
   "name": "Job Offers Onboard Security",
   "description": "Job Offers Onboard Security",
   "created_at": "2026-06-11T22:44:14.634561+00:00",
-  "embeddings_model": "bge-m3",
+  "embeddings_model": "Nemotron-3-Embed-1B-BF16",
   "pinned": false,
   "included_files": [
     {

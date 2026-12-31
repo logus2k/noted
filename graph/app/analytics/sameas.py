@@ -9,7 +9,7 @@ This module emits TWO edge types from the same input set:
                but is NOT the same entity - it's a feature OF MLflow).
 
   similar_to -> TOPICAL RELATEDNESS (semantically close, distinct identities).
-               Computed via bge-m3 cosine on `name + description` with three
+               Computed via embedding cosine on `name + description` with three
                confidence bands. This is what the previous "sameAs" was
                actually measuring; renamed for accurate semantics.
 
@@ -52,12 +52,15 @@ _THEMATIC_TYPES = {'concept', 'person', 'organization', 'term'}
 # "MLflow" vs "MLflow tracking".
 _LEVENSHTEIN_SAMEAS_THRESHOLD = 0.92
 
-# similar_to (cosine bands on bge-m3 embeddings of name + description).
-# Topical relatedness, NOT identity.
-_COSINE_HIGH = 0.90
-_COSINE_MEDIUM = 0.80
-_COSINE_LOW = 0.70
-_SHORT_NAME_BUMP = 0.05
+# similar_to (cosine bands on embeddings of name + description).
+# Topical relatedness, NOT identity. On the scale of the embedding model in
+# use (Nemotron-3-Embed-1B): the levels that let through as many pairs as
+# 0.90 / 0.80 / 0.70 (+0.05) did with bge-m3, measured 2026-12-31 on 9,973
+# entities of five domains that have both vectors.
+_COSINE_HIGH = 0.91
+_COSINE_MEDIUM = 0.79
+_COSINE_LOW = 0.65
+_SHORT_NAME_BUMP = 0.07
 
 
 # ── Normalization helpers ───────────────────────────────────────────
@@ -240,11 +243,11 @@ def compute_similar_to_edges(
     """Emit similar_to edges for thematic entities that are topically close
     but NOT the same identity.
 
-    Cosine bands on bge-m3 embeddings of `name + description`:
-      >= 0.90  -> confidence=high
-      0.80-0.90 -> confidence=medium
-      0.70-0.80 -> confidence=low
-      < 0.70   -> no edge
+    Cosine bands on embeddings of `name + description`:
+      >= 0.91  -> confidence=high
+      0.79-0.91 -> confidence=medium
+      0.65-0.79 -> confidence=low
+      < 0.65   -> no edge
 
     Skip pairs already linked via sameAs (passed in `sameas_pairs`).
     """

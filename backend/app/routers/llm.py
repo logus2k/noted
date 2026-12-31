@@ -47,6 +47,7 @@ from app.managers.llm_context import build_context_message, clean_history
 from app.managers.llm_memory import ProjectMemory
 from app.managers.llm_tools import parse_tool_call, parse_all_tool_calls, execute_tool, is_write_tool, prepare_write_action, execute_write_tool, expand_batch_tool, expand_find_replace_tool, _tool_graph_and_vector_search
 from app.managers.llm_debug import get_debug_log
+from app.access import tool_refused
 from app.mcp.tools import is_write_tier
 from app.mcp.tool_formats import to_anthropic_tools, to_openai_tools
 from app.mcp.gemma_tool_parser import strip_gemma_tokens, strip_gemma_tokens_streaming, translate_gemma_thinking, sanitize_tool_args
@@ -932,6 +933,9 @@ async def llm_chat(request: ChatRequest):
                 sorted(_keep_retrieval), sorted(_drop),
             )
 
+        # A visitor's assistant reads only (app/access.py).
+        _all_tools = [t for t in _all_tools if not tool_refused((t.get("function") or t).get("name", ""))]
+
         # Dynamic Context Router: filter tools for Anthropic (saves ~2000 tokens/turn),
         # send all tools for local LLM (small models need every tool visible)
         # Tool selection is keyword-driven against the user's text only;
@@ -1634,7 +1638,7 @@ async def llm_chat(request: ChatRequest):
                                         )
                             if buf is not None:
                                 yield f"data: {json.dumps({'doc': _notes.to_dict(buf)})}\n\n"
-                        elif tool_call["name"] == "undo_last_change":
+                        elif tool_call["name"] == "undo_last_change" and not tool_refused("undo_last_change"):
                             # NOTES-4 undo. Target is either `buffer:<id>` or
                             # `file:<project_id>/<path>` (or `file:<path>` —
                             # legacy form). Pops the most recent snapshot and

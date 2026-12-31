@@ -3,7 +3,7 @@
   "name": "Curriculum Vitae",
   "description": "Curriculum Vitae",
   "created_at": "2026-05-26T02:32:31.260728+00:00",
-  "embeddings_model": "bge-m3",
+  "embeddings_model": "Nemotron-3-Embed-1B-BF16",
   "pinned": false,
   "included_files": [
     {

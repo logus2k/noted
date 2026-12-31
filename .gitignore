@@ -36,6 +36,7 @@ data/experiments/**/*.json
 # the live files are too large for GitHub (chroma.sqlite3 routinely
 # crosses the 100 MB hard limit) and have no business in version control.
 data/vectordb/
+data/vectordb-nemotron/
 data/arcadedb/
 
 # Workflow framework runtime state (per-tenant, per-run). The framework

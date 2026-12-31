@@ -3,7 +3,7 @@
   "name": "noted",
   "description": "The noted MLOps platform. Holds platform-specific skills (airflow, dvc, hydra, mlflow, evidently) plus your noted-related documents. Activate to bring MLOps context into the Assistant; deactivate for a clean general-purpose Assistant.",
   "created_at": "2026-04-27T16:03:39.469795+00:00",
-  "embeddings_model": "bge-m3",
+  "embeddings_model": "Nemotron-3-Embed-1B-BF16",
   "pinned": false,
   "deletable": false,
   "arcadedb_database": "noted",

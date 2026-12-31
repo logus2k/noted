@@ -77,6 +77,7 @@ export class KernelClient {
 
         // Errors
         this._socket.on('error', (data) => this._emit('error', data));
+        this._socket.on('access:denied', (data) => this._emit('access:denied', data));
 
         // Service-health LED strip — backend HealthMonitor pushes
         // {services: {<id>: {status, latency_ms, last_error, ...}}}

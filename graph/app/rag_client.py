@@ -29,7 +29,7 @@ class RagClient:
         self._session = requests.Session()
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        """Return normalized bge-m3 embeddings. Empty list for empty input."""
+        """Return normalized embeddings of texts to compare (not questions). Empty list for empty input."""
         if not texts:
             return []
         try:
@@ -168,7 +168,7 @@ class RagClient:
         self, collection: str, vector: list[float], top_k: int = 10,
     ) -> list[dict]:
         """Same as cache_search but takes a pre-computed query vector,
-        skipping noted-rag's bge-m3 embed step. Used by the parallel
+        skipping noted-rag's embed step. Used by the parallel
         retrieval path."""
         try:
             r = self._session.post(

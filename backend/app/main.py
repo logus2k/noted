@@ -5,9 +5,10 @@ import socketio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 
 import os
+from app.access import AccessGate, GatedServer, is_visitor
 from app.config import FRONTEND_DIR, PROJECTS_DIR, MOUNTS_DIR
 from app.routers import notebooks, venvs, documents, git, files, dvc, minio, projects, mlflow, export, hydra, airflow, snapshots, registry, serving, reports, graph_proxy, llm, lsp, dap, evidently, rag, kb, citations, models as models_router, buffers, health, vault
 from app.managers.kernel_manager import KernelManagerService
@@ -27,7 +28,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 # Socket.IO server
-sio = socketio.AsyncServer(
+sio = GatedServer(
     async_mode="asgi",
     cors_allowed_origins="*",
     max_http_buffer_size=100 * 1024 * 1024,  # 100 MB
@@ -90,9 +91,9 @@ async def lifespan(app: FastAPI):
     # Pre-warm MLflow client to avoid slow first request
     mlflow.mlflow_mgr.warm_up()
     # Service-health monitor — probes hard dependencies (noted-graph,
-    # noted-rag, llama-vision proxy, bge-m3, ArcadeDB, agent_server) on
+    # noted-rag, llama-vision proxy, embedder, ArcadeDB, agent_server) on
     # a 30s cadence and pushes state changes to clients via Socket.IO
-    # `services:health`. Surfaces upstream failures (bge-m3 zombie,
+    # `services:health`. Surfaces upstream failures (embedder zombie,
     # services down) on the LED strip in the KB Monitor instead of
     # waiting for a multi-hour build to fail with a cryptic message.
     from app.services.health_monitor import HealthMonitor, set_monitor
@@ -310,7 +311,7 @@ async def on_notebook_open(sid, data):
     # Check for pending disconnects from same user (reconnection scenario).
     # Transfer kernel session and cancel cleanup.
     for old_sid, old_rooms in list(client_rooms.items()):
-        if old_sid == sid:
+        if old_sid == sid or sid in sio.visitors:      # a visitor never takes over someone's kernel
             continue
         old_ctx = old_rooms.get(room_key)
         if old_ctx and old_ctx.get("user_name") == user_name:
@@ -1309,6 +1310,18 @@ async def system_info():
     }
 
 
+@app.get("/api/access")
+async def access():
+    """Whether the person on the page may change things (app/access.py); the page offers the sign-in when not."""
+    return {"can_change": not is_visitor()}
+
+
+@app.get("/sign-in")
+async def sign_in():
+    """The proxy asks for the administrator's sign-in on this address; once signed in, back to the page."""
+    return RedirectResponse("./", status_code=302)
+
+
 @app.get("/")
 async def index():
     return FileResponse(f"{FRONTEND_DIR}/index.html")
@@ -1325,4 +1338,4 @@ async def player():
 
 
 # Wrap FastAPI with Socket.IO ASGI app
-socket_app = socketio.ASGIApp(sio, other_asgi_app=app)
+socket_app = AccessGate(socketio.ASGIApp(sio, other_asgi_app=app))

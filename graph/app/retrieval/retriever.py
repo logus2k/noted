@@ -3,7 +3,7 @@
 Implements the two retrieval paths specified in graph_rag_notes.md §5.3:
 
   global mode (FR-1) - thematic questions:
-    1. Embed question via bge-m3.
+    1. Embed question via noted-rag.
     2. Vector-search community_summary.text embeddings (computed on the fly
        because Phase 1 does not persist these vectors into ArcadeDB).
     3. For each top-K community, fetch top-N entities by PageRank plus
@@ -504,7 +504,7 @@ class Retriever:
 
     def local_mode_retrieve_by_vector(self, query_vector: list[float]) -> dict:
         """Same as local_mode_retrieve but starts from a pre-computed query
-        vector instead of a question string. Skips the bge-m3 embed step
+        vector instead of a question string. Skips the embed step
         on noted-rag, so the parallel-retrieval tool path doesn't double-
         embed (which serializes at the GPU and kills the parallelism win).
 

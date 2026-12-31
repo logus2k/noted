@@ -29,7 +29,7 @@ Manifest schema:
     "name": "noted",                           # display name
     "description": "...",
     "created_at": "...",
-    "embeddings_model": "bge-m3",
+    "embeddings_model": "Nemotron-3-Embed-1B-BF16",
     "pinned": false,                           # true = cannot be deactivated
     "arcadedb_project_id": "noted",            # null/missing for capability-only Domains
     "corpus_collection": "noted__corpus",      # null/missing if no knowledge half
@@ -294,7 +294,7 @@ class DomainContext:
         self.name: str = manifest.get('name') or domain_id
         self.description: str = manifest.get('description') or ''
         self.created_at: str = manifest.get('created_at') or ''
-        self.embeddings_model: str = manifest.get('embeddings_model') or 'bge-m3'
+        self.embeddings_model: str = manifest.get('embeddings_model') or 'Nemotron-3-Embed-1B-BF16'
         self.pinned: bool = bool(manifest.get('pinned', False))
         # `deletable` is independent from `pinned`. The noted platform Domain
         # is deletable=False (can't be deleted) but pinned=False (can be
@@ -602,7 +602,7 @@ class DomainRegistry:
         domain_id: str,
         name: str | None = None,
         description: str = '',
-        embeddings_model: str = 'bge-m3',
+        embeddings_model: str = 'Nemotron-3-Embed-1B-BF16',
         pinned: bool = False,
         capability_only: bool = False,
     ) -> DomainContext:

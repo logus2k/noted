@@ -24,6 +24,7 @@ import re
 import httpx
 from fastapi import APIRouter, HTTPException
 
+from app.managers.rag_manager import RAG_URL
 from app.routers.kb import NOTED_GRAPH_BASE, get_active_domains
 
 # Shared keepalive client for all citation lookups. Lazy-init on first use
@@ -72,8 +73,23 @@ async def resolve_citation(tag: str):
 # ── Chunk ─────────────────────────────────────────────────────────────────
 
 async def _resolve_chunk(tag: str, active: list[str]) -> dict:
-    """Fan out to noted-graph's per-Domain chunk lookup. First hit wins."""
+    """A passage of a Domain Cortex holds comes from noted-rag (which asks Cortex); one of a graph, or of a Domain kept
+    here, from noted-graph's per-Domain lookup, where the first hit wins."""
     client = _get_client()
+    try:
+        r = await client.get(f"{RAG_URL}/passages/{tag}", timeout=20)
+        if r.status_code == 200:
+            c = r.json()
+            if c.get("kb_id") in active:
+                return {
+                    "type": "chunk", "domain_id": c["kb_id"], "chunk_id": c["id"], "source_path": c["source_path"],
+                    "section_path": c["section_path"], "page_no": c["page_no"], "bbox": c["bbox"],
+                    "regions": c["regions"] or [], "snippet": c["text"][:200], "kind": "text",
+                }
+        elif r.status_code != 404:
+            logger.warning("citation %s: noted-rag answered %s: %s", tag, r.status_code, r.text[:200])
+    except httpx.HTTPError as e:
+        logger.warning("citation %s: noted-rag not reached: %s", tag, e)
 
     async def _try(domain_id: str):
         try:

@@ -2,7 +2,7 @@
 
 Runs concurrent probes against the platform's hard dependencies on a
 fixed cadence and pushes state changes to connected clients via
-Socket.IO. Designed to surface upstream failures (bge-m3 zombie,
+Socket.IO. Designed to surface upstream failures (embedder zombie,
 noted-rag down, ArcadeDB unreachable) before a multi-hour build is
 attempted, not after.
 
@@ -87,9 +87,8 @@ async def _probe_llama_vision_proxy(client: httpx.AsyncClient) -> tuple[str, Opt
     return await _probe_get(client, f'{LLAMA_VISION_URL}/health')
 
 
-async def _probe_bge_m3(client: httpx.AsyncClient) -> tuple[str, Optional[str], Optional[int]]:
-    """The embedder: bge-m3 on embeddings-server since 2026-12-27 (the GGUF copy left llama-vision). Its /health
-    says whether the embedder is enabled; the model runs inside that process (no child to become a zombie, the
+async def _probe_embedder(client: httpx.AsyncClient) -> tuple[str, Optional[str], Optional[int]]:
+    """The embedder on embeddings-server. Its /health names the embedding model it serves; the model runs inside that process (no child to become a zombie, the
     failure the old real-embed probe was for), and a real embed every cycle would keep its idle GPU memory held."""
     import time
     t0 = time.perf_counter()
@@ -99,7 +98,7 @@ async def _probe_bge_m3(client: httpx.AsyncClient) -> tuple[str, Optional[str], 
         if r.status_code != 200:
             return 'fail', f'HTTP {r.status_code}: {r.text[:120]}', latency_ms
         body = r.json()
-        if body.get('status') == 'ok' and body.get('embed_enabled'):
+        if body.get('status') == 'ok' and body.get('dense_model'):
             return 'ok', None, latency_ms
         return 'fail', f'embedder not served: {str(body)[:120]}', latency_ms
     except httpx.RequestError as e:
@@ -121,7 +120,7 @@ async def _probe_graph_db(client: httpx.AsyncClient) -> tuple[str, Optional[str]
 # (/health) still reports the proxy; a stuck gemma-4 child shows up as failed chat requests.
 
 
-async def _probe_bge_reranker(client: httpx.AsyncClient) -> tuple[str, Optional[str], Optional[int]]:
+async def _probe_reranker(client: httpx.AsyncClient) -> tuple[str, Optional[str], Optional[int]]:
     """The reranker on embeddings-server (noted-rag names Nemotron-3.5-Rerank-1B there since 2026-12-29; the reranker
     left llama-vision on 2026-07-15, and this probe kept
     asking llama-vision, which answered 400 'model not found'). Its /health names the reranker it serves; the model is
@@ -164,8 +163,8 @@ PROBES = [
     ('noted_graph',     'Graph Database',      _probe_graph_db),
     ('llama_vision',    'LLM Proxy',           _probe_llama_vision_proxy),
     ('agent_server',    'Agent Server',        _probe_agent_server),
-    ('bge_m3',          'Embeddings Service',  _probe_bge_m3),
-    ('bge_reranker',    'Reranker Service',    _probe_bge_reranker),
+    ('embedder',          'Embeddings Service',  _probe_embedder),
+    ('reranker',    'Reranker Service',    _probe_reranker),
 ]
 
 

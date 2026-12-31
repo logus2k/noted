@@ -891,7 +891,7 @@ def run_preflight_for_doc(
 def run_preflight_for_notedoc(
     domain_id: str,
     archive_manifest: dict,
-    target_embedding_model: str = 'bge-m3-q8',
+    target_embedding_model: str = 'Nemotron-3-Embed-1B-BF16',
     importer_schema_rev: int = 1,
 ) -> PreflightReport:
     """Preflight for `.notedoc` import. Skips Docling (the archive

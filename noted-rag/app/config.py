@@ -29,11 +29,12 @@ UPLOAD_DIR: Path = Path(os.environ.get(
     str(DOC_ROOT / "data/documents/rag_sources"),
 ))
 
-# Embed goes to embeddings-server (bge-m3 dense, CLS pooled, its /embed route) since 2026-12-27: the Q8 GGUF copy of
-# bge-m3 left llama-vision's preset that day (the same model was on the card twice). EMBED_MODEL_NAME is the only
-# model a caller may name.
+# Embed goes to embeddings-server's /embed route, its Nemotron-3-Embed-1B (2,048 numbers) since 2026-12-31, when
+# bge-m3 was switched off there. EMBED_MODEL_NAME is sent with every request and is the only model a caller may name.
+# This model reads a question and a passage differently: rag_service.embed(query=True) for a question. The vectors of
+# two models cannot be mixed, so CHROMA_DIR names a folder filled by this model (scripts/reembed_chroma.py).
 EMBED_URL: str = os.environ.get("EMBED_URL", "http://embeddings-server:8600")
-EMBED_MODEL_NAME: str = os.environ.get("EMBED_MODEL_NAME", "bge-m3")
+EMBED_MODEL_NAME: str = os.environ.get("EMBED_MODEL_NAME", "Nemotron-3-Embed-1B-BF16")
 # The reranker: embeddings-server's Nemotron-3.5-Rerank-1B, named in every request (that server gives another
 # model to any other name). It reads 8,192 tokens a pair, so documents are scored whole.
 RERANK_MODEL_NAME: str = os.environ.get("RERANK_MODEL_NAME", "Nemotron-3.5-Rerank-1B-BF16")

@@ -115,6 +115,7 @@ Practitioners spend significant time context-switching between browser tabs, ter
 - **Data section in Explorer**: dedicated tree view aggregates all DVC-tracked files across projects and mounts. Click a file to see its metadata (size, hash, source) and full version history with checkout buttons
 - **Git + DVC status decorations**: VS Code-style colored dots and status badges on every file in the workspace tree — modified, added, untracked, DVC-tracked
 - **Terminal escape hatch**: when Git or DVC operations fail in complex ways (merge conflicts, lock contention), a toast notification offers an "Open Terminal" button that drops into the project directory — no need for a complex conflict resolution UI
+- **Who may change things**: from the public address everyone can read and ask the assistant; uploads, deletions, edits, running code and environments need the administrator's sign-in ("Sign in to make changes", after the menus). One file decides: `backend/app/access.py`, with the header set in `proxy_server/conf/route-noted.conf`
 - **File upload**: upload any file to a project or mount directory via Explorer title bar, File menu, or context menu. Auth-gated with the same access key as the terminal. Multi-file support, 500MB limit
 - **Storage browser**: browse MinIO buckets and objects directly in the workspace tree
 

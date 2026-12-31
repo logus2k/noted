@@ -24,10 +24,10 @@ import uuid
 from collections import defaultdict
 from contextlib import asynccontextmanager
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import config, ingest
+from . import config, cortex, ingest
 from .ingest import COLLECTION_NAME, ChunkRecord, _content_hash, _slug
 from .rag_service import _extract_locator
 from .rag_service import RagService
@@ -75,7 +75,7 @@ async def lifespan(app: FastAPI):
 
 
 def _probe_upstream_models() -> list[str]:
-    """Check that embeddings-server answers for both jobs - the embedder (config.EMBED_URL: bge-m3 enabled) and
+    """Check that embeddings-server answers for both jobs - the embedder (config.EMBED_URL: config.EMBED_MODEL_NAME) and
     the reranker (config.RERANK_URL). Returns what was found, for logging."""
     import httpx
     with httpx.Client(base_url=config.RERANK_URL, timeout=10.0) as c:
@@ -88,9 +88,9 @@ def _probe_upstream_models() -> list[str]:
         r = c.get("/health")
         r.raise_for_status()
         em = r.json()
-    if em.get("status") != "ok" or not em.get("embed_enabled"):
-        raise RuntimeError(f"embeddings-server at {config.EMBED_URL} does not serve the embedder: {em}")
-    return [f"embed={config.EMBED_URL} ({em.get('embed_model')})",
+    if em.get("status") != "ok" or em.get("dense_model") != config.EMBED_MODEL_NAME:
+        raise RuntimeError(f"embeddings-server at {config.EMBED_URL} does not serve {config.EMBED_MODEL_NAME}: {em}")
+    return [f"embed={config.EMBED_URL} ({em.get('dense_model')})",
             f"rerank={config.RERANK_URL} ({config.RERANK_MODEL_NAME})"]
 
 
@@ -129,7 +129,7 @@ class SearchRequest(BaseModel):
         default=None,
         description="Optional restriction to chunks whose source_path is in this list (per-document scoping).",
     )
-    embed_model: str | None = Field(default=None, description="Phase 12: override embed model id (e.g. 'bge-m3'). Defaults to noted-rag's configured EMBED_MODEL_NAME.")
+    embed_model: str | None = Field(default=None, description="Phase 12: override embed model id. Defaults to noted-rag's configured EMBED_MODEL_NAME.")
     rerank_model: str | None = Field(default=None, description="Phase 12: override rerank model id. Defaults to noted-rag's configured RERANK_MODEL_NAME.")
     rerank_min_score: float | None = Field(
         default=None,
@@ -147,6 +147,7 @@ class SearchResponse(BaseModel):
 class EmbedRequest(BaseModel):
     texts: list[str] = Field(..., min_length=1, description="Strings to embed")
     embed_model: str | None = Field(default=None, description="Phase 12: override embed model id. Defaults to noted-rag's configured EMBED_MODEL_NAME.")
+    query: bool = Field(default=False, description="The texts are questions, to search with; false for texts to store or compare.")
 
 
 class EmbedResponse(BaseModel):
@@ -191,7 +192,7 @@ class CacheSearchByVectorRequest(BaseModel):
 
 class SearchByVectorRequest(BaseModel):
     query_text: str = Field(..., min_length=1, description="Original query text - reranker pairs it with each chunk")
-    vector: list[float] = Field(..., min_length=1, description="Pre-computed bge-m3 query embedding")
+    vector: list[float] = Field(..., min_length=1, description="Pre-computed query embedding (from /embed with query=true)")
     tags: list[str] | None = Field(default=None)
     top_k: int = Field(default=5, ge=1, le=20)
     collection: str | None = Field(
@@ -225,7 +226,8 @@ class CacheDropRequest(BaseModel):
 
 @app.get("/health")
 async def health() -> dict:
-    return {"status": "ok", "embed_url": config.EMBED_URL, "rerank_url": config.RERANK_URL}
+    return {"status": "ok", "embed_url": config.EMBED_URL, "rerank_url": config.RERANK_URL,
+            "cortex": cortex.URL if cortex.enabled() else None}
 
 
 @app.post("/search", response_model=SearchResponse)
@@ -274,7 +276,7 @@ def cache_search(req: CacheSearchRequest) -> CacheSearchResponse:
 @app.post("/cache/search_by_vector", response_model=CacheSearchResponse)
 def cache_search_by_vector(req: CacheSearchByVectorRequest) -> CacheSearchResponse:
     """Same as /cache/search but takes a pre-computed query vector,
-    skipping the bge-m3 embed step. Used by the parallel-retrieval tool
+    skipping the embed step. Used by the parallel-retrieval tool
     so we embed once in the caller and fan out to multiple stores
     without GPU contention on this service's embed model."""
     try:
@@ -305,6 +307,54 @@ def search_by_vector(req: SearchByVectorRequest) -> SearchResponse:
     except Exception as e:
         logger.exception("search_by_vector failed")
         raise HTTPException(status_code=500, detail=f"{type(e).__name__}: {e}")
+
+
+# ── Domains held in Cortex (cortex.py) ───────────────────────────────
+
+@app.get("/passages/{pid}")
+def cortex_passage(pid: str) -> dict:
+    """The passage a `[markdown_chunk:<hex>]` citation names, when it is one of Cortex's; 404 otherwise (a passage of
+    the graph is noted-graph's to resolve)."""
+    try:
+        c = cortex.passage(pid) if cortex.enabled() else None
+    except cortex.CortexError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    if c is None:
+        raise HTTPException(status_code=404, detail="no such passage in Cortex")
+    return c
+
+
+@app.put("/documents/{domain}/{name}")
+async def cortex_put(domain: str, name: str, request: Request) -> dict:
+    """A document added in noted to a Domain Cortex holds, sent there too. `{"held": false}` when Cortex has no such
+    domain: the document is ChromaDB's alone."""
+    data = await request.body()
+    try:
+        if domain not in await asyncio.to_thread(cortex.domains):
+            return {"held": False}
+        return {"held": True, **await asyncio.to_thread(cortex.put, domain, name, data)}
+    except cortex.CortexError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.get("/documents/jobs/{jid}")
+def cortex_job(jid: str) -> dict:
+    try:
+        return cortex.job(jid)
+    except cortex.CortexError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.delete("/documents/{domain}/{name}")
+def cortex_remove(domain: str, name: str) -> dict:
+    """A document removed in noted: no longer returned from Cortex by this service (Cortex keeps its file)."""
+    try:
+        if domain not in cortex.domains():
+            return {"held": False}
+        cortex.mark_removed(domain, name)
+        return {"held": True, "hidden": name}
+    except cortex.CortexError as e:
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 class SearchMultiRequest(BaseModel):
@@ -363,13 +413,13 @@ async def cache_drop(req: CacheDropRequest) -> dict:
 
 @app.post("/embed", response_model=EmbedResponse)
 def embed(req: EmbedRequest) -> EmbedResponse:
-    """Return bge-m3 dense embeddings for a list of strings.
+    """Return dense embeddings for a list of strings.
 
     Used by noted-graph for GraphRAG's sameAs edges, community-summary
     routing, and local-mode entry-entity vector search.
     """
     try:
-        vectors = rag.embed(req.texts, model=req.embed_model)
+        vectors = rag.embed(req.texts, model=req.embed_model, query=req.query)
         dim = len(vectors[0]) if vectors else 0
         return EmbedResponse(status="ok", dim=dim, vectors=vectors)
     except Exception as e:

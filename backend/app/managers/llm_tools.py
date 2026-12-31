@@ -15,6 +15,7 @@ import re
 import time
 from typing import Optional
 
+from app.access import tool_refused
 from app.mcp.builtins import BUILTIN_HANDLERS as _BUILTIN_HANDLERS
 
 logger = logging.getLogger(__name__)
@@ -862,6 +863,9 @@ async def execute_tool(tool_call: dict, managers: dict, ctx: dict = None) -> str
     """
     name = tool_call["name"]
     args = tool_call.get("args", {})
+    if tool_refused(name):
+        return f"Not done: {name} changes something in noted, and the person asking is not signed in as the " \
+               "administrator. Tell them they need to sign in for this."
 
     try:
         if name == "get_experiment_runs":
@@ -2920,7 +2924,9 @@ async def _tool_search_docs(args: dict, managers: dict) -> str:
             except (TypeError, ValueError):
                 chunk_index = None
         cite_tag = ""
-        if chunk_index is not None and source_path:
+        if cid.startswith("markdown_chunk:"):      # a passage from Cortex: its id is its citation
+            cite_tag = f"[{cid}]"
+        elif chunk_index is not None and source_path:
             graph_hex = hashlib.sha1(
                 f"{source_path}#{chunk_index}".encode()
             ).hexdigest()[:12]
@@ -3077,7 +3083,7 @@ async def _tool_graph_and_vector_search(args: dict, managers: dict) -> str:
 
     Why embed-once matters: previously both fan-out branches re-embedded
     the same query inside their respective endpoints. Both embeds hit the
-    same noted-rag bge-m3 GPU, serializing there. The "parallel" call was
+    same noted-rag embedding GPU, serializing there. The "parallel" call was
     ~80% of sequential. With this refactor, only the reranker (rag side)
     uses GPU - the graph side is pure HTTP + ChromaDB lookup + ArcadeDB
     BFS, all CPU - so the two sides run truly concurrently.
@@ -3127,7 +3133,7 @@ async def _tool_graph_and_vector_search(args: dict, managers: dict) -> str:
     query_vector: list[float] = []
     if rag_mgr:
         _t_e = time.perf_counter()
-        embed_result = await rag_mgr.embed([question])
+        embed_result = await rag_mgr.embed([question], query=True)
         _t_embed_ms = (time.perf_counter() - _t_e) * 1000
         if embed_result.get("status") == "ok":
             vectors = embed_result.get("vectors") or []

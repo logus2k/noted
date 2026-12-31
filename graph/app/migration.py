@@ -146,7 +146,7 @@ def _migrate_p1_to_p31() -> None:
         'name': 'noted',
         'description': 'Default knowledge base shipped with the platform.',
         'created_at': datetime.now(timezone.utc).isoformat(),
-        'embeddings_model': 'bge-m3',
+        'embeddings_model': 'Nemotron-3-Embed-1B-BF16',
         'included_files': included,
     }
     _write_json(target, manifest)
@@ -280,7 +280,7 @@ def _migrate_single_kb_to_domain(kb_id: str, old_manifest: dict, old_dir: str) -
         'name': old_manifest.get('name') or kb_id,
         'description': old_manifest.get('description') or '',
         'created_at': old_manifest.get('created_at') or datetime.now(timezone.utc).isoformat(),
-        'embeddings_model': old_manifest.get('embeddings_model') or 'bge-m3',
+        'embeddings_model': old_manifest.get('embeddings_model') or 'Nemotron-3-Embed-1B-BF16',
         'pinned': False,
         'arcadedb_database': kb_id,
         'corpus_collection': f'{kb_id}__corpus',
@@ -323,7 +323,7 @@ def _ensure_general_domain() -> None:
             "that aren't tied to any other Domain."
         ),
         'created_at': datetime.now(timezone.utc).isoformat(),
-        'embeddings_model': 'bge-m3',
+        'embeddings_model': 'Nemotron-3-Embed-1B-BF16',
         'pinned': True,
         'deletable': False,
         'included_files': [],
@@ -365,7 +365,7 @@ def _ensure_noted_domain() -> None:
             "deactivate for a clean general-purpose Assistant."
         ),
         'created_at': datetime.now(timezone.utc).isoformat(),
-        'embeddings_model': 'bge-m3',
+        'embeddings_model': 'Nemotron-3-Embed-1B-BF16',
         'pinned': False,
         'deletable': False,
         'arcadedb_database': 'noted',

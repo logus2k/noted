@@ -227,7 +227,7 @@ def doc_remove(domain_id: str, req: DocPathRequest):
 def resume_suspended(domain_id: str):
     """Wake a suspended build. Returns 409 if no build is currently
     suspended on this Domain. The operator typically fixes the
-    underlying service issue (restart llama-vision so bge-m3 comes
+    underlying service issue (restart embeddings-server so the embedder comes
     back, etc.) before calling this — Resume just signals the worker
     thread to retry from where it left off; if the underlying issue
     is not fixed, the next retry will fail again and re-suspend."""

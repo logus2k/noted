@@ -3,7 +3,7 @@
   "name": "AI and Job Market",
   "description": "AI and Job Market",
   "created_at": "2026-05-08T17:28:29.864059+00:00",
-  "embeddings_model": "bge-m3",
+  "embeddings_model": "Nemotron-3-Embed-1B-BF16",
   "pinned": false,
   "included_files": [
     {

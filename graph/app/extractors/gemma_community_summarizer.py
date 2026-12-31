@@ -2,7 +2,7 @@
 
 For each community produced by Leiden, synthesizes a short, retrieval-
 oriented summary from the member entity names + descriptions. The summary
-is indexed (via bge-m3) at query time so global-mode retrieval can pick
+is indexed (via noted-rag) at query time so global-mode retrieval can pick
 the relevant communities.
 """
 

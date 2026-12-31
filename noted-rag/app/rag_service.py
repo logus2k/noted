@@ -4,11 +4,9 @@ Single `noted_corpus` collection. `search` runs over the whole corpus by
 default; optional `tags` narrow via Chroma `where` filters. A minimum
 rerank score guards against hallucinating on empty-signal queries.
 
-Embeddings are forwarded over HTTP to a llama-server router (default
-`http://llama-vision:8500`) hosting bge-m3 (CLS pool), reranking to
-embeddings-server (config.RERANK_MODEL_NAME; config.RERANK_URL). The previous
-in-process llama-cpp-python path is gone — both servers are shared, so
-the bge models are loaded once GPU-side instead of once per service.
+Embeddings and reranking are forwarded over HTTP to embeddings-server
+(config.EMBED_MODEL_NAME, config.RERANK_MODEL_NAME), shared by every
+service, so each model is on the card once.
 """
 
 from __future__ import annotations
@@ -22,7 +20,7 @@ from typing import Optional
 import chromadb
 import httpx
 
-from . import config
+from . import config, cortex
 from .ingest import COLLECTION_NAME
 
 logger = logging.getLogger(__name__)
@@ -151,7 +149,7 @@ class RagService:
 
     # ── Public API ────────────────────────────────────────────────
 
-    def embed(self, texts: list[str], model: Optional[str] = None) -> list[list[float]]:
+    def embed(self, texts: list[str], model: Optional[str] = None, query: bool = False) -> list[list[float]]:
         """Return L2-normalized dense embeddings for a list of strings.
 
         Forwards to embeddings-server's `/embed` (config.EMBED_URL), which
@@ -159,8 +157,11 @@ class RagService:
         naming another `model` is refused here, never answered with that
         model's vectors under a different name.
 
-        Batched in a single POST; CLS-pooled server-side; client-side
-        L2-normalize for cosine compatibility with stored vectors.
+        `query` says the texts are questions: the model reads a question and
+        a stored passage differently, so searches must set it.
+
+        Batched in a single POST; client-side L2-normalize for cosine
+        compatibility with stored vectors.
         """
         import time
         t0 = time.perf_counter()
@@ -171,9 +172,14 @@ class RagService:
 
         if model and model != config.EMBED_MODEL_NAME:
             raise ValueError(f"embed model {model!r} is not served: only {config.EMBED_MODEL_NAME!r}")
-        resp = http.post("/embed", json={"texts": list(texts), "dense": True, "sparse": False})
+        resp = http.post("/embed", json={
+            "texts": list(texts), "dense": True, "sparse": False,
+            "dense_model": config.EMBED_MODEL_NAME, "query": query,
+        })
         resp.raise_for_status()
         body = resp.json()
+        if body.get("dense_model") != config.EMBED_MODEL_NAME:
+            raise ValueError(f"asked for {config.EMBED_MODEL_NAME} vectors, got {body.get('dense_model')!r}")
         t_http = time.perf_counter()
 
         # One vector a text, in input order; normalize.
@@ -242,6 +248,19 @@ class RagService:
             raise RuntimeError(f"rerank returned no score for {out.count(None)} of {len(documents)} documents")
         return out
 
+    def _from_cortex(self, query: str, domains: list[str], top_k: int,
+                     source_paths: Optional[list[str]] = None, min_score: Optional[float] = None) -> list[dict]:
+        """Passages of the domains Cortex holds (cortex.py), under the same floor as ChromaDB's: when the best one is
+        below it, nothing is returned. `tags` are not applied: in these collections the one tag is the domain's name."""
+        t0 = time.perf_counter()
+        rows = cortex.search(query, domains, top_k, source_paths)
+        floor = config.RERANK_MIN_SCORE if min_score is None else min_score
+        best = rows[0]["score"] if rows else None
+        kept = rows if rows and best >= floor else []
+        logger.info("SEARCH_CORTEX_TIMING %s domains=%s total_ms=%.1f found=%d best=%s returned=%d", _trace_tag(),
+                    ",".join(domains), (time.perf_counter() - t0) * 1000, len(rows), best, len(kept))
+        return kept
+
     def list_collections(self) -> list[dict]:
         client = self._get_client()
         return [
@@ -266,7 +285,9 @@ class RagService:
         defaults (Phase 12 per-request model selection). Both default to
         config values for backward compatibility. `rerank_min_score`
         overrides the global RERANK_MIN_SCORE floor for this request."""
-        query_vec = self.embed([query], model=embed_model)[0]
+        if domain := cortex.domain_of(collection):
+            return self._from_cortex(query, [domain], top_k, source_paths, rerank_min_score)
+        query_vec = self.embed([query], model=embed_model, query=True)[0]
         return self.search_by_vector(
             query, query_vec, tags=tags, top_k=top_k,
             collection=collection, source_paths=source_paths,
@@ -285,7 +306,7 @@ class RagService:
         rerank_min_score: Optional[float] = None,
     ) -> list[dict]:
         """Same shape as search() but takes a pre-computed query vector,
-        skipping the bge-m3 embed step. The reranker still needs the
+        skipping the embed step. The reranker still needs the
         query_text for cross-encoder scoring (it pairs query+chunk text),
         so we accept both. Used by the parallel-retrieval path so we
         embed once and fan out without GPU contention.
@@ -293,6 +314,8 @@ class RagService:
         `source_paths` (optional) AND-merges with the tags-derived where
         clause to restrict the search to chunks belonging to the named
         documents."""
+        if domain := cortex.domain_of(collection):
+            return self._from_cortex(query_text, [domain], top_k, source_paths, rerank_min_score)
         import time as _time
         _t0 = _time.perf_counter()
         client = self._get_client()
@@ -399,7 +422,7 @@ class RagService:
           2. Per-collection ChromaDB query for top DENSE_TOP_K candidates
              (no rerank). Cheap, ~30 ms each.
           3. Merge candidates across collections, sort by Chroma distance
-             (smaller = closer; bge-m3 + cosine is comparable across
+             (smaller = closer; cosine is comparable across
              collections that share the same embedding model).
           4. Take top `merge_top_n` (default DENSE_TOP_K) from the union.
           5. Run ONE reranker batch over those candidates.
@@ -414,11 +437,21 @@ class RagService:
           - 1 HTTP round trip from caller instead of N
           - Same Chroma work (still N HNSW lookups, parallelizable)
         """
+        held = {c: d for c in collections if (d := cortex.domain_of(c))}
+        if held:
+            rows = self._from_cortex(query, list(dict.fromkeys(held.values())), top_k, source_paths)
+            local = [c for c in collections if c not in held]
+            if local:
+                rows += self.search_multi(query, local, tags=tags, top_k=top_k, merge_top_n=merge_top_n,
+                                          source_paths=source_paths, query_vec=query_vec,
+                                          embed_model=embed_model, rerank_model=rerank_model)
+                rows.sort(key=lambda c: c["score"], reverse=True)
+            return rows[:top_k]
         import time as _time
         _t0 = _time.perf_counter()
         # 1. Embed once.
         if query_vec is None:
-            q_vec = self.embed([query], model=embed_model)[0]
+            q_vec = self.embed([query], model=embed_model, query=True)[0]
         else:
             q_vec = query_vec
         _t_embed = _time.perf_counter()
@@ -627,14 +660,14 @@ class RagService:
         """Vector-search a cached collection. Returns list of
         {id, score, text} ordered by descending score. `embed_model`
         overrides the configured default (Phase 12)."""
-        q_vec = self.embed([query], model=embed_model)[0]
+        q_vec = self.embed([query], model=embed_model, query=True)[0]
         return self.cache_search_by_vector(collection, q_vec, top_k)
 
     def cache_search_by_vector(
         self, collection: str, vector: list[float], top_k: int,
     ) -> list[dict]:
         """Same as cache_search but takes a pre-computed query vector,
-        skipping the bge-m3 embed step. Used by the parallel-retrieval
+        skipping the embed step. Used by the parallel-retrieval
         path so we embed once in the caller and fan out to both stores
         without GPU contention."""
         client = self._get_client()

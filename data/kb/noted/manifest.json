@@ -3,7 +3,7 @@
   "name": "noted",
   "description": "Default knowledge base shipped with the platform.",
   "created_at": "2026-04-27T10:43:18.776453+00:00",
-  "embeddings_model": "bge-m3",
+  "embeddings_model": "Nemotron-3-Embed-1B-BF16",
   "included_files": [
     "noted_technical_architecture.md",
     "noted_architecture_principles.md",

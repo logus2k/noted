@@ -25,6 +25,7 @@ import { RunManagerPanel } from './RunManagerPanel.js';
 import { GitCommitViewer } from './GitCommitViewer.js';
 import { DecorationService } from './services/DecorationService.js';
 import { MenuBar } from './MenuBar.js';
+import { initAccess } from './access.js';
 import { ExportPanel } from './ExportPanel.js';
 import { openProjectTerminal } from './ProjectTerminal.js';
 import { MetricsPanel } from './MetricsPanel.js';
@@ -296,6 +297,7 @@ class App {
         this._menuBar = new MenuBar('#menubar');
         this._menuBar.load('static/menu.json').then(() => {
             this._registerMenuCommands();
+            initAccess(this._client);       // its sign-in link goes after the menus
         });
 
         // Initialize info bar (decorative)

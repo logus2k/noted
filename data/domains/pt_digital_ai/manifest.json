@@ -3,7 +3,7 @@
   "name": "Portugal Digital and AI",
   "description": "Portugal Digital and AI",
   "created_at": "2026-04-29T22:00:58.852671+00:00",
-  "embeddings_model": "bge-m3",
+  "embeddings_model": "Nemotron-3-Embed-1B-BF16",
   "pinned": false,
   "included_files": [
     {

@@ -29,9 +29,12 @@ import logging
 import os
 import threading
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+
+from app.managers.rag_manager import RAG_URL
 
 logger = logging.getLogger(__name__)
 
@@ -383,6 +386,22 @@ async def domain_status(domain_id: str):
     return out
 
 
+async def _cortex_document(method: str, domain_id: str, name: str, payload: bytes | None = None) -> dict:
+    """Tell noted-rag of a document added to (PUT) or removed from (DELETE) a Domain Cortex holds. Reported in the
+    answer, never silent: a document Cortex did not take would not be found by the search."""
+    url = f"{RAG_URL}/documents/{quote(domain_id, safe='')}/{quote(os.path.basename(name), safe='')}"
+    try:
+        async with httpx.AsyncClient(timeout=120) as client:
+            r = await client.request(method, url, content=payload)
+        if r.status_code == 200:
+            return r.json()
+        detail = r.text[:300]
+    except httpx.HTTPError as e:
+        detail = f"unreachable: {type(e).__name__}: {e}"
+    logger.warning("document %s/%s (%s) not passed to Cortex: %s", domain_id, name, method, detail)
+    return {"status": "error", "detail": detail}
+
+
 @router.post("/{domain_id}/documents", status_code=202)
 async def add_document(
     domain_id: str,
@@ -529,6 +548,10 @@ async def add_document(
     elif mode == "read_only":
         out["graph_extract"] = {"status": "skipped_read_only"}
 
+    # 4. Search reads the Domains Cortex holds from Cortex (noted-rag/app/cortex.py), so the file goes there too.
+    if mode == "read_store":
+        out["cortex"] = await _cortex_document("PUT", domain_id, filename, payload)
+
     out["pending_recluster"] = (mode == "read_store")
     return out
 
@@ -639,6 +662,8 @@ async def delete_document(
             except httpx.RequestError as e:
                 out["vector"] = {"status": "error", "detail": f"unreachable: {e}"}
 
+    out["cortex"] = await _cortex_document("DELETE", domain_id, path)
+
     out["pending_recluster"] = True
     return out
 
@@ -676,7 +701,7 @@ async def resume_suspended(domain_id: str):
     its in-memory suspend event holding all the extracted state in
     locals; this signals it to retry from the failed step. The
     operator typically fixes the underlying service issue (e.g.
-    restart llama-vision so bge-m3 comes back) before resuming.
+    restart embeddings-server so the embedder comes back) before resuming.
     Returns 409 if the Domain has no build currently suspended."""
     async with httpx.AsyncClient(timeout=30) as client:
         try:

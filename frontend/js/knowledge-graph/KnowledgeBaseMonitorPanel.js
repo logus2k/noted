@@ -310,8 +310,8 @@ export class KnowledgeBaseMonitorPanel {
         }
 
         // Mount the LED strip if we have a Socket.IO client. Live-pushed
-        // service-health updates show up here; a kill of bge-m3 turns
-        // the bge_m3 LED red within ~30s without polling.
+        // service-health updates show up here; a kill of the embedder turns
+        // the embedder LED red within ~30s without polling.
         if (this._client && this._els['svc-health-mount']) {
             try {
                 this._healthStrip = new ServiceHealthStrip({ client: this._client });
@@ -432,7 +432,7 @@ export class KnowledgeBaseMonitorPanel {
         // hit retry exhaustion in a recoverable phase (currently
         // caching) and is blocked on its in-memory suspend event.
         // Operator fixes the underlying service (typically: restart
-        // llama-vision so bge-m3 comes back) and clicks Resume; the
+        // embeddings-server so the embedder comes back) and clicks Resume; the
         // worker thread retries from the same chunk. Or Abort to give
         // up.
         const phaseSuspended = progress.phase === 'suspended';

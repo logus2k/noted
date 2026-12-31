@@ -110,7 +110,7 @@ export class ServiceHealthStrip {
         // Stable order — match the backend PROBES list:
         // Vector DB, Graph DB, LLM Proxy, Agent Server, Embeddings,
         // Reranker.
-        const order = ['noted_rag', 'noted_graph', 'llama_vision', 'agent_server', 'bge_m3', 'bge_reranker'];
+        const order = ['noted_rag', 'noted_graph', 'llama_vision', 'agent_server', 'embedder', 'reranker'];
         const sorted = order.filter(k => ids.includes(k))
             .concat(ids.filter(k => !order.includes(k)));
 

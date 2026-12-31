@@ -3,7 +3,7 @@
   "name": "EU Artificial Intelligence",
   "description": "European Union Artificial Intelligence",
   "created_at": "2026-04-27T16:20:25.863192+00:00",
-  "embeddings_model": "bge-m3",
+  "embeddings_model": "Nemotron-3-Embed-1B-BF16",
   "pinned": false,
   "included_files": [
     {

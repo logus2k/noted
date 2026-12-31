@@ -121,7 +121,7 @@ class ResearchBuilder:
         # recoverable phase) exhausts retries, we don't raise — the
         # build worker thread blocks on this event with all extracted
         # state still in local variables. The operator can fix the
-        # underlying issue (e.g. restart llama-vision so bge-m3 comes
+        # underlying issue (e.g. restart embeddings-server so the embedder comes
         # back), then hit Resume to set _suspend_action='resume' and
         # signal the event. Or hit Abort to give up.
         #
@@ -761,7 +761,7 @@ class ResearchBuilder:
     # ── ChromaDB cache push (used by build + recluster + add_doc) ─────
 
     # Chunk size for the per-batch cache_upsert calls. 5000 strings ×
-    # ~10ms-per-string bge-m3 ≈ 50s of GPU embed plus Chroma upsert -
+    # ~10ms-per-string embedding ≈ 50s of GPU embed plus Chroma upsert -
     # well inside the 300s noted-rag client timeout, with headroom for
     # GPU contention. Was 28699 in one shot for the `ml` domain on
     # 2026-05-07, blew the timeout and silently emptied the cache.
@@ -825,7 +825,7 @@ class ResearchBuilder:
                     # All extracted state is still in the caller's
                     # locals; the operator can fix the underlying
                     # service (typically: restart llama-vision so
-                    # bge-m3 comes back) and hit Resume to retry from
+                    # the embedder comes back) and hit Resume to retry from
                     # this same chunk. Or Abort to give up.
                     logger.error(
                         'caching.%s: chunk %d/%d (rows %d-%d) exhausted %d attempts; '

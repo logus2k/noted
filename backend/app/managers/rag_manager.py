@@ -142,8 +142,9 @@ class RagManager:
             _log_call("search", t_start, time.perf_counter(), False, f"err={type(e).__name__}")
             return {"status": "unavailable", "chunks": []}
 
-    async def embed(self, texts: list[str]) -> dict:
-        """Get bge-m3 embeddings for a list of texts via noted-rag /embed.
+    async def embed(self, texts: list[str], query: bool = False) -> dict:
+        """Get embeddings for a list of texts via noted-rag /embed. `query`: the texts are
+        questions to search with (the model reads those differently from stored text).
 
         Returns {"status": "ok"|"unavailable", "vectors": [[...], ...], "dim": int}.
         Used by graph_and_vector_search to embed the query ONCE up front,
@@ -153,7 +154,7 @@ class RagManager:
         try:
             async with self._get_client() as client:
                 resp = await client.post(
-                    f"{self._base_url}/embed", json={"texts": texts}, headers=_trace_headers(),
+                    f"{self._base_url}/embed", json={"texts": texts, "query": query}, headers=_trace_headers(),
                 )
                 resp.raise_for_status()
                 data = resp.json()

@@ -438,9 +438,8 @@ services:
     restart: unless-stopped
 
   # ===================== RAG sidecar (docs retrieval) =====================
-  # Embedding forwarded over HTTP to llama-vision (agent_server's llama-server
-  # router on noted-network), rerank to embeddings-server. No GPU here, no
-  # model weights (only the reranker's tokenizer, to window long documents).
+  # Embedding and rerank are asked of embeddings-server (Nemotron models). No
+  # GPU here, no model weights.
   noted-rag:
     build: ../noted-rag
     container_name: noted-rag
@@ -451,9 +450,18 @@ services:
       - DOC_ROOT=/docs
       - EMBED_URL=http://embeddings-server:8600
       - RERANK_URL=http://embeddings-server:8600
+      # The Domains Cortex holds are searched there (noted-rag/app/cortex.py); the client's secret is in .env.
+      - CORTEX_URL=https://logus2k.com/cortex
+      - CORTEX_CLIENT_ID=${CORTEX_CLIENT_ID:-}
+      - CORTEX_CLIENT_SECRET=${CORTEX_CLIENT_SECRET:-}
+      # Uploads and removals of documents in those Domains are passed to Cortex. On since the public address asks for
+      # the administrator's sign-in for every change (noted/backend/app/access.py, 2026-12-31): never on without that.
+      - CORTEX_WRITES=true
     volumes:
-      # Persistent vector DB (bind-mounted, survives container rebuild)
-      - ../data/vectordb:/data/vectordb
+      # Persistent vector DB (bind-mounted, survives container rebuild): the graphs' entities and summaries, and the
+      # collections Cortex does not hold. The vectors are Nemotron-3-Embed-1B's since 2026-12-31
+      # (noted-rag/scripts/reembed_chroma.py); the earlier model's were deleted that day.
+      - ../data/vectordb-nemotron:/data/vectordb
       # Docs corpus (read-only, narrow explicit set — see noted-rag/app/ingest.py _SOURCES)
       - ../documents:/docs/documents:ro
       - ../data/documents:/docs/data/documents:ro
